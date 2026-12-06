@@ -33,7 +33,7 @@
 <section id="readyScreen" class="screen"><div class="card"><h1>READY</h1><div id="readyCount" class="ready-num">3</div><p class="lead">飛んでくる🍣🍤をよく見よう！</p></div></section>
 <section id="gameScreen" class="screen"><div class="topbar"><div>ジャン点<br><span id="scoreText">0点</span></div><div>高さ<br><span id="heightText">0段</span></div><div>残り<br><span id="timeText">60.0秒</span></div><button id="retireBtn" class="btn danger">リタイア</button></div><div class="meter"><span id="balanceBar"></span></div><div class="game-wrap"><div id="canvasBox" class="canvas-box"><canvas id="gameCanvas"></canvas></div><div class="jump-area"><button id="jumpBtn" class="btn primary jump">🦀ジャンプ</button><div id="statusText" class="status">タイミングよくタップ！</div></div></div></section>
 <section id="endingScreen" class="screen"><div class="card"><h1>終了！</h1><p class="lead">結果を集計中…</p></div></section>
-<section id="resultScreen" class="screen"><div class="card"><h1 id="resultTitle">結果</h1><p id="resultText" class="lead"></p><p>ジャン点：<b id="resultScore">0点</b></p><p>高さ：<b id="resultHeight">0段</b> / 最大コンボ：<b id="resultCombo">0</b></p><p id="submitStatus" class="note">ランキング送信準備中</p><p id="submitError" class="error-msg"></p><div class="buttons"><button id="retryBtn" class="btn primary">もう一度</button><button id="shareResultBtn" class="btn common-x-share">Xでシェア</button><a class="common-ranking-link" href="https://chameleonjp-lab.github.io/chameleonjp_lab/ranking.html?game=kanijan">ランキング</a><a class="btn linkbtn" href="https://chameleonjp-lab.github.io/chameleonjp_lab/">他のゲームで遊ぶ</a></div><h2>ランキング</h2><ol id="rankingList" class="ranking"><li>読み込み中...</li></ol><button id="submissionRetryBtn" class="btn hide">送信を再試行</button><button id="rankingRetryBtn" class="btn">ランキングを再取得</button></div></section>
+<section id="resultScreen" class="screen"><div class="card"><h1 id="resultTitle">結果</h1><p id="resultText" class="lead"></p><p>ジャン点：<b id="resultScore">0点</b></p><p>高さ：<b id="resultHeight">0段</b> / 最大コンボ：<b id="resultCombo">0</b></p><p id="submitStatus" class="note">ランキング送信準備中</p><p id="submitError" class="error-msg"></p><div class="buttons"><button id="retryBtn" class="btn primary">もう一度</button><button id="shareResultBtn" class="btn common-x-share">Xでシェア</button><a id="resultImageSave" class="btn linkbtn hide" download="kanijan-result.png"></a><p id="resultImageMessage" class="note hide" role="status"></p><a class="common-ranking-link" href="https://chameleonjp-lab.github.io/chameleonjp_lab/ranking.html?game=kanijan">ランキング</a><a class="btn linkbtn" href="https://chameleonjp-lab.github.io/chameleonjp_lab/">他のゲームで遊ぶ</a></div><h2>ランキング</h2><ol id="rankingList" class="ranking"><li>読み込み中...</li></ol><button id="submissionRetryBtn" class="btn hide">送信を再試行</button><button id="rankingRetryBtn" class="btn">ランキングを再取得</button></div></section>
 <section id="errorScreen" class="screen"><div class="card"><h1>通信失敗</h1><p id="errorText">ランキング送信に失敗しました</p><button id="errorBackBtn" class="btn primary">結果へ戻る</button></div></section>
 </div><div id="debugPanel" class="debug hide"></div>
 <style>
@@ -155,7 +155,7 @@ const canvas=$('gameCanvas'),ctx=canvas.getContext('2d'),canvasBox=$('canvasBox'
 /* 4. 状態管理 */
 const state={current:STATES.HOME,last:0,raf:0,readyStart:0,readyDuration:3400,readyCompleted:false,pendingJump:false,lastDom:{score:'',height:'',time:'',status:'',balance:-1},fps:0,frames:0,fpsTime:0};
 const game={score:0,height:0,combo:0,maxCombo:0,timeLeft:PLAY_TIME,balance:0,platform:null,stack:[],particles:[],effects:[],cameraY:0,crabJump:0,falling:false,fallY:0,resultReason:'',finalScore:0,finalHeight:0,finalCombo:0,rankingSubmitStarted:false,rankingSubmitted:false,rankingStatus:'未送信',rankingFetched:false,awarded:{10:false,20:false,30:false},playerName:'',recoveryTimer:0,waitingNextFood:false,lastFailureKind:'',endingTimer:0,endingStarted:false,wasRetired:false};
-function setState(next){state.current=next;Object.values(screens).forEach(s=>s.classList.remove('active'));screens[next].classList.add('active');updateDebug();}
+function setState(next){if(state.current===STATES.RESULT&&next!==STATES.RESULT)clearResultImage();state.current=next;Object.values(screens).forEach(s=>s.classList.remove('active'));screens[next].classList.add('active');updateDebug();}
 /* 5. 入力処理 */
 $('nameInput').addEventListener('input',()=>{try{localStorage.setItem('kanijan_display_name',Array.from($('nameInput').value.trim()).slice(0,10).join(''))}catch(_){}});$('startBtn').addEventListener('click',startReady);$('ruleBtn').addEventListener('click',()=>setState(STATES.RULE));$('ruleBackBtn').addEventListener('click',()=>setState(STATES.HOME));$('jumpBtn').addEventListener('pointerdown',e=>{e.preventDefault();queueJump();});canvasBox.addEventListener('pointerdown',e=>{e.preventDefault();queueJump();});canvasBox.addEventListener('touchmove',e=>{if(state.current===STATES.PLAYING)e.preventDefault();},{passive:false});$('gameScreen').addEventListener('contextmenu',e=>e.preventDefault());$('gameScreen').addEventListener('selectstart',e=>e.preventDefault());$('gameScreen').addEventListener('touchmove',e=>{if(state.current===STATES.PLAYING)e.preventDefault();},{passive:false});$('retireBtn').addEventListener('click',()=>{if(state.current===STATES.PLAYING)finishGame('リタイア');});$('retryBtn').addEventListener('click',()=>setState(STATES.HOME));$('submissionRetryBtn').addEventListener('click',retryPendingReceipts);$('pendingRetryHome').addEventListener('click',retryPendingReceipts);$('rankingRetryBtn').addEventListener('click',()=>fetchRanking(true));$('shareHomeBtn').addEventListener('click',shareHome);$('shareResultBtn').addEventListener('click',shareResult);$('errorBackBtn').addEventListener('click',()=>setState(STATES.RESULT));document.addEventListener('dblclick',e=>e.preventDefault(),{passive:false});
 function queueJump(){if(state.current!==STATES.PLAYING)return;GameSound.unlock();if(game.waitingNextFood||game.recoveryTimer>0){state.pendingJump=false;game.crabJump=Math.max(game.crabJump,.28);setStatus('次に備えて！');return;}state.pendingJump=true;game.crabJump=Math.max(game.crabJump,.35);}
@@ -188,7 +188,7 @@ function updateHud(){const s=t('{0}点',game.score),h=t('{0}段',game.height),ti
 /* 11. 音はGameSoundが操作・成功・失敗・節目・終了の既存イベントを処理。 */
 /* 12. 結果処理 */
 let rankingRun=0,rankingRequest=0,lastRankingRows=null;
-function finishGame(reason){if(state.current!==STATES.PLAYING)return;GameSound.play('end');game.resultReason=reason;game.finalScore=game.score;game.finalHeight=game.height;game.finalCombo=game.maxCombo;game.wasRetired=reason==='リタイア';game.receipt=makeResultReceipt();saveReceipt(game.receipt);game.platform=null;game.waitingNextFood=false;game.recoveryTimer=0;state.pendingJump=false;game.endingTimer=2;game.endingStarted=false;setState(STATES.ENDING);}function renderResult(){setText('resultTitle',game.resultReason==='タイムアップ'?'タイムアップ！':game.resultReason==='リタイア'?'リタイアしました':'ゲーム終了');setText('resultText','{0}。🦀は{1}段まで飛び渡った！',t(game.resultReason==='リタイア'?'リタイアしました':game.resultReason),game.finalHeight);setText('resultScore','{0}点',game.finalScore);setText('resultHeight','{0}段',game.finalHeight);$('resultCombo').textContent=game.finalCombo;}
+function finishGame(reason){if(state.current!==STATES.PLAYING)return;GameSound.play('end');game.resultReason=reason;game.finalScore=game.score;game.finalHeight=game.height;game.finalCombo=game.maxCombo;game.wasRetired=reason==='リタイア';game.receipt=makeResultReceipt();saveReceipt(game.receipt);game.platform=null;game.waitingNextFood=false;game.recoveryTimer=0;state.pendingJump=false;game.endingTimer=2;game.endingStarted=false;setState(STATES.ENDING);}function renderResult(){setText('resultTitle',game.resultReason==='タイムアップ'?'タイムアップ！':game.resultReason==='リタイア'?'リタイアしました':'ゲーム終了');setText('resultText','{0}。🦀は{1}段まで飛び渡った！',t(game.resultReason==='リタイア'?'リタイアしました':game.resultReason),game.finalHeight);setText('resultScore','{0}点',game.finalScore);setText('resultHeight','{0}段',game.finalHeight);$('resultCombo').textContent=game.finalCombo;prepareResultImage();}
 async function showResult(){setState(STATES.RESULT);renderResult();setText('submitError','');void fetchRanking();await submitRankingOnce();}
 /* 13. ランキング送信 */
 async function supabaseRpc(fn,body){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),8000);try{const res=await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`,{method:'POST',signal:controller.signal,headers:{'Content-Type':'application/json','apikey':SUPABASE_KEY,'Authorization':`Bearer ${SUPABASE_KEY}`},body:JSON.stringify(body)});if(!res.ok)throw new Error(`${fn} ${res.status}`);const text=await res.text();return text?JSON.parse(text):null;}finally{clearTimeout(timer);}}
@@ -256,7 +256,120 @@ function renderRanking(rows){$('rankingList').innerHTML=rows.length?rows.slice(0
 function escapeHtml(v){return String(v).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 /* 15. シェア */
 function shareText(text){window.openGameShareX(text+'\n#カニジャン #ゲーム制作');}
-function shareHome(){shareText(t('カニジャン\n飛んでくる🍣🍤を、🦀に当たる直前でジャンプ！\n{0}',GAME_URL));}function shareResult(){shareText(t('カニジャン\nジャン点：{0}点\n高さ：{1}段\n最大コンボ：{2}\n飛んでくる🍣🍤を🦀でジャンプ！\n{3}',game.finalScore,game.finalHeight,game.finalCombo,GAME_URL));}
+function shareHome(){shareText(t('カニジャン\n飛んでくる🍣🍤を、🦀に当たる直前でジャンプ！\n{0}',GAME_URL));}/* Score images are generated locally from the same finalized result and active language. */
+let resultImage=null,resultImageGeneration=0,sharingResult=false;
+const resultImageGuidance={
+ ja:['結果画像を保存','保存した画像をXの投稿画面で添付できます。','画像の準備中です。少し待ってからお試しください。','画像を作れませんでした。'],
+ en:['Save result image','Attach the saved image in the X composer.','The image is preparing. Please try again in a moment.','Could not generate the image.'],
+ es:['Guardar imagen del resultado','Adjunta la imagen guardada en el editor de X.','La imagen se está preparando. Inténtalo de nuevo en un momento.','No se pudo generar la imagen.'],
+ 'pt-BR':['Salvar imagem do resultado','Anexe a imagem salva no editor do X.','A imagem está sendo preparada. Tente novamente em instantes.','Não foi possível gerar a imagem.'],
+ 'zh-Hans':['保存结果图片','在 X 发帖界面添加已保存的图片。','正在生成图片，请稍后重试。','无法生成图片。'],
+ fr:['Enregistrer l’image du résultat','Joignez l’image enregistrée dans la fenêtre de publication de X.','L’image est en préparation. Réessayez dans un instant.','Impossible de générer l’image.'],
+ de:['Ergebnisbild speichern','Hänge das gespeicherte Bild im Beitragsfenster von X an.','Das Bild wird vorbereitet. Versuche es gleich noch einmal.','Das Bild konnte nicht erstellt werden.'],
+ ko:['결과 이미지 저장','저장한 이미지를 X 게시 화면에 첨부하세요.','이미지를 준비 중입니다. 잠시 후 다시 시도해 주세요.','이미지를 만들 수 없습니다.'],
+ ru:['Сохранить изображение результата','Добавьте сохранённое изображение к публикации в X.','Изображение готовится. Повторите попытку чуть позже.','Не удалось создать изображение.'],
+ it:['Salva immagine del risultato','Allega l’immagine salvata nella schermata di pubblicazione di X.','L’immagine è in preparazione. Riprova tra poco.','Impossibile generare l’immagine.'],
+ 'zh-Hant':['儲存結果圖片','在 X 發文介面附加已儲存的圖片。','正在產生圖片，請稍後再試。','無法產生圖片。'],
+ id:['Simpan gambar hasil','Lampirkan gambar yang disimpan di jendela penulisan X.','Gambar sedang disiapkan. Coba lagi sebentar.','Gambar tidak dapat dibuat.'],
+ tr:['Sonuç görselini kaydet','Kaydedilen görseli X gönderisine ekle.','Görsel hazırlanıyor. Biraz sonra yeniden dene.','Görsel oluşturulamadı.'],
+ vi:['Lưu ảnh kết quả','Đính kèm ảnh đã lưu trong trình soạn bài trên X.','Đang chuẩn bị ảnh. Vui lòng thử lại sau giây lát.','Không tạo được ảnh.'],
+ th:['บันทึกภาพผลการเล่น','แนบภาพที่บันทึกไว้ในหน้าสร้างโพสต์บน X','กำลังเตรียมภาพ โปรดลองอีกครั้งในอีกสักครู่','ไม่สามารถสร้างภาพได้']
+};
+function clearResultImage(){
+ resultImageGeneration++;
+ if(resultImage?.url)URL.revokeObjectURL(resultImage.url);
+ resultImage=null;
+ const link=$('resultImageSave');link.classList.add('hide');link.removeAttribute('href');
+ $('resultImageMessage').classList.add('hide');
+}
+function resultImageNotice(index){
+ const message=$('resultImageMessage');
+ message.textContent=resultImageGuidance[gameLocale.language()][index];
+ message.classList.remove('hide');
+}
+function drawResultImage(data){
+ const surface=document.createElement('canvas');surface.width=1200;surface.height=720;
+ const pen=surface.getContext('2d');if(!pen)throw new Error('Canvas not available');
+ function block(x,y,w,h,r,fill,stroke){
+  pen.beginPath();pen.roundRect(x,y,w,h,r);pen.fillStyle=fill;pen.fill();
+  if(stroke){pen.lineWidth=6;pen.strokeStyle=stroke;pen.stroke();}
+ }
+ function line(value,x,y,max,size,min=24,color='#422006',weight=800){
+  pen.textAlign='center';pen.textBaseline='middle';pen.fillStyle=color;
+  for(;size>min;size-=2){pen.font=weight+' '+size+'px system-ui,sans-serif';if(pen.measureText(value).width<=max)break;}
+  pen.font=weight+' '+size+'px system-ui,sans-serif';pen.fillText(value,x,y,max);
+ }
+ const surround=pen.createLinearGradient(0,0,0,720);
+ surround.addColorStop(0,'#ffedd5');surround.addColorStop(1,'#fef3c7');
+ pen.fillStyle=surround;pen.fillRect(0,0,1200,720);
+ block(46,38,1108,644,34,'#fff7ed','#fed7aa');
+ const sky=pen.createLinearGradient(0,58,0,193);sky.addColorStop(0,'#bae6fd');sky.addColorStop(1,'#fff7ed');
+ block(71,62,1058,126,24,sky);
+ line('🦀',185,130,132,72);
+ line('🍣',977,117,94,49);line('🍤',1053,145,94,45);
+ line(data.game,600,127,639,58,28);
+ line(data.title,600,229,992,48,26);
+ line(data.summary,600,290,1000,34,22,'#7c2d12',600);
+ block(92,334,1016,157,25,'#ffedd5','#fed7aa');
+ line(data.labels[0],600,376,940,31,22,'#9a3412',700);
+ line(data.values[0],600,443,940,86,40);
+ for(let i=1;i<3;i++){
+  const x=92+(i-1)*515;
+  block(x,515,501,127,21,'#fff','#fed7aa');
+  line(data.labels[i],x+250,552,451,30,21,'#9a3412',700);
+  line(data.values[i],x+250,604,451,50,25);
+ }
+ return surface;
+}
+function prepareResultImage(){
+ clearResultImage();
+ const generation=resultImageGeneration;
+ const gameName=t('カニジャン');
+ const data={game:gameName,title:$('resultTitle').textContent,summary:$('resultText').textContent,
+  labels:[t('ジャン点：'),t('高さ：'),t('/ 最大コンボ：')].map(x=>x.replace(/^\s*[/／]\s*|[:：]\s*$/gu,'').trim()),
+  values:['resultScore','resultHeight','resultCombo'].map(id=>$(id).textContent)
+ };
+ data.legacyText=t('カニジャン\nジャン点：{0}点\n高さ：{1}段\n最大コンボ：{2}\n飛んでくる🍣🍤を🦀でジャンプ！\n{3}',game.finalScore,game.finalHeight,game.finalCombo,GAME_URL);
+ data.text=[gameName,data.title,data.summary,...data.labels.map((label,i)=>label+': '+data.values[i])].join('\n');
+ const current=()=>state.current===STATES.RESULT&&generation===resultImageGeneration;
+ const fail=()=>{if(current())resultImageNotice(3);};
+ const render=()=>{
+  if(!current())return;
+  try{drawResultImage(data).toBlob(blob=>{
+   if(!current())return;
+   if(!blob||blob.type!=='image/png'){fail();return;}
+   try{
+    const link=$('resultImageSave');
+    const file=new File([blob],link.download,{type:'image/png'});
+    const url=URL.createObjectURL(file);
+    resultImage={file,url,data,generation};
+    link.href=url;link.textContent=resultImageGuidance[gameLocale.language()][0];link.classList.remove('hide');
+    $('resultImageMessage').classList.add('hide');
+   }catch(_){fail();}
+  },'image/png');}catch(_){fail();}
+ };
+ Promise.resolve(document.fonts?.ready).then(render,render);
+}
+async function shareResult(){
+ const image=resultImage;
+ if(state.current!==STATES.RESULT||sharingResult)return;
+ if(!image){if($('resultImageMessage').classList.contains('hide'))resultImageNotice(2);return;}
+ const payload={files:[image.file],text:image.data.text,url:GAME_URL};
+ let native=false;
+ try{native=typeof navigator.share==='function'&&navigator.canShare?.(payload);}catch(_){}
+ if(native){
+  sharingResult=true;
+  try{await navigator.share(payload);return;}catch(err){
+   if(err?.name!=='AbortError'&&resultImage===image)resultImageNotice(1);
+   // Transient activation may be gone; explicit save works without opening another tab.
+   return;
+  }finally{sharingResult=false;}
+ }
+ if(resultImage!==image)return;
+ $('resultImageSave').click();
+ resultImageNotice(1);
+ shareText(image.data.legacyText);
+}
 /* 16. デバッグ */
 function updateFps(now){state.frames++;if(now-state.fpsTime>1000){state.fps=state.frames;state.frames=0;state.fpsTime=now;}}function updateDebug(){const p=$('debugPanel');if(!DEBUG){p.classList.add('hide');return;}p.classList.remove('hide');p.textContent=`fps:${state.fps}\nstate:${state.current}\nscore:${game.score}\nheight:${game.height}\ncombo:${game.combo}\nparticles:${game.particles.length}\ncanvas:${canvas.width}x${canvas.height}\nranking:${game.rankingStatus}`;}
 /* 17. 起動処理 */

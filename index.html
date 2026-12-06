@@ -159,10 +159,178 @@ function setState(next){if(state.current===STATES.RESULT&&next!==STATES.RESULT)c
 /* 5. 入力処理 */
 $('nameInput').addEventListener('input',()=>{try{localStorage.setItem('kanijan_display_name',Array.from($('nameInput').value.trim()).slice(0,10).join(''))}catch(_){}});$('startBtn').addEventListener('click',startReady);$('ruleBtn').addEventListener('click',()=>setState(STATES.RULE));$('ruleBackBtn').addEventListener('click',()=>setState(STATES.HOME));$('jumpBtn').addEventListener('pointerdown',e=>{e.preventDefault();queueJump();});canvasBox.addEventListener('pointerdown',e=>{e.preventDefault();queueJump();});canvasBox.addEventListener('touchmove',e=>{if(state.current===STATES.PLAYING)e.preventDefault();},{passive:false});$('gameScreen').addEventListener('contextmenu',e=>e.preventDefault());$('gameScreen').addEventListener('selectstart',e=>e.preventDefault());$('gameScreen').addEventListener('touchmove',e=>{if(state.current===STATES.PLAYING)e.preventDefault();},{passive:false});$('retireBtn').addEventListener('click',()=>{if(state.current===STATES.PLAYING)finishGame('リタイア');});$('retryBtn').addEventListener('click',()=>setState(STATES.HOME));$('submissionRetryBtn').addEventListener('click',retryPendingReceipts);$('pendingRetryHome').addEventListener('click',retryPendingReceipts);$('rankingRetryBtn').addEventListener('click',()=>fetchRanking(true));$('shareHomeBtn').addEventListener('click',shareHome);$('shareResultBtn').addEventListener('click',shareResult);$('errorBackBtn').addEventListener('click',()=>setState(STATES.RESULT));document.addEventListener('dblclick',e=>e.preventDefault(),{passive:false});
 function queueJump(){if(state.current!==STATES.PLAYING)return;GameSound.unlock();if(game.waitingNextFood||game.recoveryTimer>0){state.pendingJump=false;game.crabJump=Math.max(game.crabJump,.28);setStatus('次に備えて！');return;}state.pendingJump=true;game.crabJump=Math.max(game.crabJump,.35);}
+  const slug = "kanijan";
+  const keyPrefix = "kanijan:play-start-handoff:v1:";
+  const sharedURL = "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js";
+  const official = "https://chameleonjp-lab.github.io/kanijan/";
+  const pattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+  function createPlayStartHandoff(win, {
+    enabled = win.location.origin + win.location.pathname.replace(/index\.html$/, "") === official,
+    now = Date.now,
+    load = attempt => import(/* @vite-ignore */ sharedURL + "?handoff=kanijan-v1-" + attempt),
+  } = {}) {
+    if (!enabled) return {record() {}, flush() {}};
+    const memory = new Map();
+    const createdHere = new Set();
+    let module;
+    let task;
+    let timer;
+    let retryAt = 0;
+    let failures = 0;
+    let imports = 0;
+    let followup = false;
+    function report(code) {
+      try { win.dispatchEvent(new CustomEvent("kanijan-count-warning", {detail:{code}})); } catch {}
+    }
+    function readReceipt(raw) {
+      if (raw === null) return null;
+      const parsed = JSON.parse(raw);
+      const startedAt = typeof parsed === "number" ? parsed : parsed?.startedAt;
+      if (!Number.isSafeInteger(startedAt) || startedAt < 0) throw new Error("Invalid start");
+      return {startedAt, legacyAttempted:parsed?.legacyAttempted === true};
+    }
+    function persist(id, receipt) {
+      try {
+        const serialized = JSON.stringify(receipt);
+        win.localStorage.setItem(keyPrefix + id, serialized);
+        return win.localStorage.getItem(keyPrefix + id) === serialized;
+      } catch { report("start_storage_write_failed"); }
+      return false;
+    }
+    function remember(id, receipt) {
+      const previous = memory.get(id);
+      memory.set(id, {startedAt:previous?.startedAt ?? receipt.startedAt,
+        legacyAttempted:previous?.legacyAttempted === true || receipt.legacyAttempted});
+    }
+    function recover() {
+      try {
+        const storage = win.localStorage;
+        for (const key of Array.from({length:storage.length}, (_, pos) => storage.key(pos))) {
+          if (!key?.startsWith(keyPrefix)) continue;
+          const id = key.slice(keyPrefix.length);
+          try {
+            const receipt = readReceipt(storage.getItem(key));
+            if (pattern.test(id) && receipt) remember(id,receipt);
+            else if (receipt) report("invalid_start_retained");
+          } catch { report("invalid_start_retained"); }
+        }
+      } catch { report("start_storage_read_failed"); }
+    }
+    function record(existing) {
+      let id = existing;
+      try { if (!id) id = win.crypto.randomUUID(); } catch {}
+      if (!pattern.test(id ?? "")) { report("start_uuid_unavailable"); return; }
+      let raw = null;
+      try { raw = win.localStorage.getItem(keyPrefix + id); }
+      catch { report("start_storage_read_failed"); }
+      try {
+        const receipt = readReceipt(raw);
+        if (receipt) remember(id,receipt);
+      } catch { report("invalid_start_retained"); return; }
+      if (!memory.has(id)) {
+        const receipt = {startedAt:now(), legacyAttempted:false};
+        createdHere.add(id);
+        memory.set(id,receipt);
+        persist(id,receipt);
+      }
+      void flush();
+    }
+    async function legacyOnce(module,id) {
+      const attempt = () => {
+        try {
+          const persisted = readReceipt(win.localStorage.getItem(keyPrefix + id));
+          if (persisted) remember(id,persisted);
+          else if (!createdHere.has(id)) return;
+        } catch { if (!createdHere.has(id)) return; }
+        const receipt = memory.get(id);
+        if (!receipt || receipt.legacyAttempted) return;
+        // Mark before invoking: if this tab closes between them, retain the
+        // original and wait for a version that can confirm durable ownership.
+        const legacyReceipt = {...receipt,legacyAttempted:true};
+        // An unrecorded owner marker could cross into batching after a reload.
+        if (!persist(id,legacyReceipt)) return;
+        memory.set(id,legacyReceipt);
+        return module.recordPlayStart(slug,{id,mode:"default",startedAt:receipt.startedAt});
+      };
+      if (win.navigator.locks?.request)
+        await win.navigator.locks.request(keyPrefix+id,{ifAvailable:true},lock=>lock ? attempt() : undefined);
+      else if (createdHere.has(id)) await attempt();
+    }
+    function arm() {
+      if (memory.size && win.navigator.onLine !== false)
+        timer = win.setTimeout(flush, Math.max(1000, retryAt-now()));
+    }
+    function flush() {
+      if (task) { followup = true; return task; }
+      win.clearTimeout(timer);
+      recover();
+      if (!memory.size || win.navigator.onLine === false) return;
+      if (now() < retryAt) { arm(); return; }
+      task = (async () => {
+        module ??= await load(imports);
+        if (typeof module.recordPlayStart !== "function") throw new Error("Shared handoff export unavailable");
+        if (module.PLAY_START_DURABLE_HANDOFF !== 1) {
+          // The pre-#120 one-argument script ignores the immutable UUID.
+          // Leave the receipt local until an ID-aware module is available.
+          if (module.recordPlayStart.length >= 2) for (const id of memory.keys()) {
+            try { await legacyOnce(module,id); }
+            catch { report("legacy_handoff_deferred"); }
+          }
+          throw new Error("Shared durable acknowledgement unavailable");
+        }
+        for (const id of memory.keys()) {
+          const handoff = async () => {
+            try {
+              const latest = readReceipt(win.localStorage.getItem(keyPrefix + id));
+              if (latest) remember(id,latest);
+            } catch { report("start_storage_read_failed"); }
+            const receipt = memory.get(id);
+            if (!receipt) return;
+            const request = {id,mode:"default",startedAt:receipt.startedAt};
+            if (receipt.legacyAttempted) request.legacyOwned = true;
+            if (await module.recordPlayStart(slug,request) !== true)
+              throw new Error("Shared durable acknowledgement unavailable");
+            // Clear only this copy, after the shared code proved durable ownership.
+            try { win.localStorage.removeItem(keyPrefix + id); }
+            catch { report("start_storage_cleanup_failed"); }
+            memory.delete(id);
+            createdHere.delete(id);
+          };
+          if (win.navigator.locks?.request)
+            await win.navigator.locks.request(keyPrefix+id,{ifAvailable:true},lock=>lock ? handoff() : undefined);
+          else await handoff();
+        }
+        failures = 0;
+        retryAt = 0;
+      })().catch(() => {
+        failures=Math.min(6,failures+1);
+        retryAt=now()+Math.min(15*60_000,15_000*2**failures);
+        // A failed module load can stick to its URL in the browser module map.
+        // A new URL is attempted only after the backoff (never per game frame).
+        imports++;
+        module=undefined;
+        report("start_handoff_deferred");
+      }).finally(() => {
+        task=undefined;
+        if (followup) { followup=false; void flush(); }
+        else arm();
+      });
+      return task;
+    }
+    win.addEventListener("online", flush);
+    win.addEventListener("pageshow", flush);
+    win.addEventListener("pagehide", flush);
+    void flush();
+    return {record, flush};
+  }
+
+  const kanijanStartHandoff = createPlayStartHandoff(window);
+
 /* 6. ゲーム初期化 */
-function startReady(){rankingRun++;rankingRequest++;try{const raw=localStorage.getItem(RESULT_KEY);if(!raw||(validReceipt(JSON.parse(raw))&&preserveResultRaw(raw)))localStorage.setItem(RESULT_KEY,'')}catch(_){}GameSound.play('start');const name=Array.from($('nameInput').value.trim()).slice(0,10).join('');try{localStorage.setItem('kanijan_display_name',name)}catch(_){}game.playerName=name;game.submissionId=name?newSubmissionId():null;game.receipt=null;state.readyStart=performance.now();state.readyCompleted=false;$('readyCount').textContent='3';setState(STATES.READY);}function startGame(){
-      if (globalThis.location?.origin === "https://chameleonjp-lab.github.io") void import(/* @vite-ignore */ "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js").then(module => module.recordPlayStart("kanijan")).catch(() => {});
-      rankingRun++;rankingRequest++;lastRankingRows=null;Object.assign(game,{score:0,height:0,combo:0,maxCombo:0,timeLeft:PLAY_TIME,balance:0,platform:null,stack:[],particles:[],effects:[],cameraY:0,crabJump:0,falling:false,fallY:0,resultReason:'',finalScore:0,finalHeight:0,finalCombo:0,rankingSubmitStarted:false,rankingSubmitted:false,rankingStatus:'未送信',rankingFetched:false,awarded:{10:false,20:false,30:false},recoveryTimer:0,waitingNextFood:false,lastFailureKind:'',endingTimer:0,endingStarted:false,wasRetired:false});state.pendingJump=false;state.lastDom={score:'',height:'',time:'',status:'',balance:-1};setState(STATES.PLAYING);resizeCanvas();spawnPlatform();setStatus('タイミングよくタップ！');}
+function startReady(){if(state.current&&state.current!==STATES.HOME)return;rankingRun++;rankingRequest++;try{const raw=localStorage.getItem(RESULT_KEY);if(!raw||(validReceipt(JSON.parse(raw))&&preserveResultRaw(raw)))localStorage.setItem(RESULT_KEY,'')}catch(_){}GameSound.play('start');const name=Array.from($('nameInput').value.trim()).slice(0,10).join('');try{localStorage.setItem('kanijan_display_name',name)}catch(_){}game.playerName=name;game.submissionId=name?newSubmissionId():null;game.receipt=null;state.readyStart=performance.now();state.readyCompleted=false;$('readyCount').textContent='3';setState(STATES.READY);}function startGame(){
+      if(state.current!==STATES.READY)return;
+      rankingRun++;rankingRequest++;lastRankingRows=null;Object.assign(game,{score:0,height:0,combo:0,maxCombo:0,timeLeft:PLAY_TIME,balance:0,platform:null,stack:[],particles:[],effects:[],cameraY:0,crabJump:0,falling:false,fallY:0,resultReason:'',finalScore:0,finalHeight:0,finalCombo:0,rankingSubmitStarted:false,rankingSubmitted:false,rankingStatus:'未送信',rankingFetched:false,awarded:{10:false,20:false,30:false},recoveryTimer:0,waitingNextFood:false,lastFailureKind:'',endingTimer:0,endingStarted:false,wasRetired:false});state.pendingJump=false;state.lastDom={score:'',height:'',time:'',status:'',balance:-1};setState(STATES.PLAYING);resizeCanvas();spawnPlatform();setStatus('タイミングよくタップ！');kanijanStartHandoff.record(game.submissionId);}
 function getLandingY(h){return h*.58;}function getCrabCenter(){const w=canvas.cssW||canvasBox.clientWidth||320,h=canvas.cssH||canvasBox.clientHeight||320;return{x:w/2,y:getLandingY(h)-42};}function pickPlatformType(){if(game.height>=NARUTO_MIN_HEIGHT&&Math.random()<NARUTO_RATE)return'naruto';return Math.random()<0.4?'tempura':'sushi';}function spawnPlatform(){const type=pickPlatformType();const data=TYPES[type];const w=canvas.cssW||canvasBox.clientWidth||320,h=canvas.cssH||canvasBox.clientHeight||320;const target=getCrabCenter();const routes=[{x:-56,y:target.y},{x:w+56,y:target.y},{x:-56,y:target.y-120},{x:w+56,y:target.y-120},{x:-56,y:target.y+120},{x:w+56,y:target.y+120}];const r=routes[Math.floor(Math.random()*routes.length)];const dx=target.x-r.x,dy=target.y-r.y,len=Math.hypot(dx,dy)||1;const speed=Math.min(data.maxSpeed,data.speed+Math.min(game.height*5,95));game.platform={type,emoji:data.emoji,startX:r.x,startY:r.y,x:r.x,y:r.y,vx:dx/len*speed,vy:dy/len*speed,speed,targetX:target.x,targetY:target.y,totalDistance:len,progress:0,resolved:false,active:true,w:48,routeY:r.y};}
 function resizeCanvas(){const r=canvasBox.getBoundingClientRect(),dpr=Math.min(devicePixelRatio||1,2);canvas.width=Math.max(1,Math.floor(r.width*dpr));canvas.height=Math.max(1,Math.floor(r.height*dpr));ctx.setTransform(dpr,0,0,dpr,0,0);canvas.cssW=r.width;canvas.cssH=r.height;}window.addEventListener('resize',resizeCanvas);
 /* 7. ゲーム更新 */

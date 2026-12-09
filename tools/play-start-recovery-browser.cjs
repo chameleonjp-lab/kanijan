@@ -115,6 +115,10 @@ async function main(){
   const modernReceipt={slug:'kanijan',options:{id:modernId,mode:'default',startedAt:begin}};
   await modern.evaluate(async()=>{window.finishSharedSave(false);await handoff.flush();});
   assert.equal((await stored(modern)).length,1,'a shared write failure does not acknowledge or remove the original');
+  // The completed transfer can start a follow-up IndexedDB read before arming.
+  // Wait for the original observable condition without advancing the retry clock.
+  await modern.waitForFunction(()=>events.timers>0,undefined,{timeout:3000});
+  assert.equal(await modern.evaluate(()=>calls.length),1,'arming the retry must not send before the backoff');
   assert.ok(await modern.evaluate(()=>events.timers>0),'a known durable API should arm a bounded retry even with localStorage denied');
   await modern.evaluate(()=>{window.clock+=61_000;void handoff.flush();});
   await modern.waitForFunction(()=>calls.length===2);

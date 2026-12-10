@@ -101,6 +101,11 @@ async function main() {
     const [row] = await until(() => backup(first), rows => rows.length === 1);
     assert.match(row.id, /^[a-f0-9-]{36}$/);
     assert.equal(row.startedAt, startTime);
+    await first.click('#retireBtn');
+    await first.locator('#retryBtn').waitFor({ state: 'visible' });
+    await first.click('#retryBtn');
+    await first.locator('#startBtn').waitFor({ state: 'visible' });
+    assert.deepEqual(await backup(first), [row], 'result and returning home must not add another start');
     assert.equal(attempts.length, 0);
     await first.close();
 
@@ -124,6 +129,8 @@ async function main() {
     await third.evaluate(() => window.acknowledge(true));
     await until(() => backup(third), rows => rows.length === 0);
     await third.reload();
+    await third.locator('#retryBtn').waitFor({ state: 'visible' });
+    await third.click('#retryBtn');
     await third.locator('#startBtn').waitFor({ state: 'visible' });
     await third.evaluate(() => window.dispatchEvent(new Event('online')));
     await third.waitForLoadState('networkidle');

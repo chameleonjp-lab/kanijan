@@ -142,6 +142,20 @@ async function main(){
     [{slug:'kanijan',options:{id:offlineId,mode:'default',startedAt:begin}}]);
   await switching.close();
 
+  const initialOfflineId='93f1e99b-1546-4a6f-8870-001123456793';
+  const coldSource=await open('denied&offline');
+  await coldSource.evaluate(async id=>{handoff.record(id);await handoff.flush();},initialOfflineId);
+  await coldSource.close();
+  const cold=await open('denied&modern&offline&failBackupScan');
+  assert.deepEqual(await cold.evaluate(()=>({calls,delays:backupRetryCallbacks.map(t=>t.ms)})),
+    {calls:[],delays:[]});
+  await cold.evaluate(()=>{window.failBackupScan=0;window.offline=false;window.dispatchEvent(new Event('online'));});
+  await cold.waitForFunction(()=>typeof window.finishSharedSave==='function');
+  await cold.evaluate(async()=>{finishSharedSave(true);await handoff.flush();});
+  assert.deepEqual(await cold.evaluate(()=>confirmed),
+    [{slug:'kanijan',options:{id:initialOfflineId,mode:'default',startedAt:begin}}]);
+  await cold.close();
+
   const limitId='93f1e99b-1546-4a6f-8870-001123456798';
   const beforeLimit=await open('denied&offline');
   await beforeLimit.evaluate(async id=>{handoff.record(id);await handoff.flush();},limitId);

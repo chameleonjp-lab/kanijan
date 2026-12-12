@@ -168,11 +168,15 @@ const name = 'chameleonjp-lab:pre-client-start-backup:v1:kanijan';
 const storeName = 'receipts';
 
 function createPlayStartBackup(host) {
-  let factory;
-  try { factory=host.indexedDB; } catch { return undefined; }
-  if(!factory)return undefined;
+  if (!('indexedDB' in host)) return undefined;
   function open(create){
     return new Promise((resolve,reject)=>{
+      const factory=host.indexedDB;
+      if (!factory) {
+        if (create) reject(Error('start backup unavailable'));
+        else resolve(null);
+        return;
+      }
       const request=factory.open(name);
       let missing=false,blocked=false;
       request.onupgradeneeded=()=>{
@@ -210,6 +214,12 @@ function createPlayStartBackup(host) {
         };
       });
     },
+    read(id){
+      return run('readonly',false,(store,result)=>{
+        const req=store.get(id);
+        req.onsuccess=()=>result(req.result);
+      });
+    },
     list(){
       return run('readonly',false,(store,result)=>{
         const rows=[],req=store.openCursor();
@@ -220,12 +230,6 @@ function createPlayStartBackup(host) {
         };
       }).then(rows=>rows??[]);
     },
-    get(id){
-      return run('readonly',false,(store,result)=>{
-        const request=store.get(id);
-        request.onsuccess=()=>result(request.result);
-      });
-    },
     removeIfEqual(id,raw){
       return run('readwrite',false,store=>{
         const old=store.get(id);
@@ -234,6 +238,7 @@ function createPlayStartBackup(host) {
     },
   };
 }
+
 
 // Read-only discovery for the shared counter. Do not initialize empty databases,
 // mint IDs, or load networking code until there is evidence worth resuming.
@@ -306,6 +311,8 @@ function createPlayStartHandoff(win, {
   const putting = new Map();
   const conflicts = new Set();
   const storageDeferred = new Set();
+  const volatileReceipts = new Set();
+  let storageTimer, storageDelay = 1000;
   let restoring, sharedProof = false, lastModuleCouldConfirm;
   let backupRetry, backupFailures = 0;
   const backupRetryDelays = [15_000, 30_000, 60_000];
@@ -356,9 +363,62 @@ function createPlayStartHandoff(win, {
   function retainInBackup(id,receipt) {
     if(!backup||putting.has(id))return;
     const raw=JSON.stringify(receipt);
-    const write=backup.put(id,raw).then(()=>backed.set(id,raw))
-      .catch(()=>report("start_backup_write_failed")).finally(()=>putting.delete(id));
+    const write=backup.put(id,raw).then(()=>{
+      backed.set(id,raw);
+      volatileReceipts.delete(id);
+    })
+      .catch(()=>report("start_backup_write_failed")).finally(()=>{
+        putting.delete(id);
+        armStorageRecovery();
+      });
     putting.set(id,write);
+  }
+  function armStorageRecovery() {
+    if (!volatileReceipts.size) {
+      if (storageTimer !== undefined) win.clearTimeout(storageTimer);
+      storageTimer=undefined;
+      storageDelay=1000;
+    } else if (storageTimer === undefined && [...volatileReceipts].some(id=>!putting.has(id))) {
+      storageTimer=win.setTimeout(()=>{
+        storageTimer=undefined;
+        storageDelay=Math.min(60_000,storageDelay*2);
+        void flush();
+      }, storageDelay);
+    }
+  }
+  function restoreVolatileReceipts() {
+    for (const id of volatileReceipts) {
+      const receipt=memory.get(id);
+      if (!receipt || conflicts.has(id)) {
+        volatileReceipts.delete(id);
+        continue;
+      }
+      if (putting.has(id)) continue;
+      try {
+        const raw=win.localStorage.getItem(keyPrefix+id);
+        let prior;
+        try { prior=readReceipt(raw); }
+        catch {
+          conflicts.add(id);
+          report("invalid_start_retained");
+          volatileReceipts.delete(id);
+          continue;
+        }
+        if (prior && prior.startedAt!==receipt.startedAt) {
+          conflicts.add(id);
+          report("start_backup_identity_conflict");
+          volatileReceipts.delete(id);
+          continue;
+        }
+        if (prior) remember(id,prior);
+        if (prior || persist(id,receipt)) {
+          volatileReceipts.delete(id);
+          continue;
+        }
+      } catch { /* The backup may be available even when LocalStorage is not. */ }
+      retainInBackup(id,receipt);
+    }
+    armStorageRecovery();
   }
   function recoverBackup() {
     if(!backup)return Promise.resolve(true);
@@ -420,7 +480,11 @@ function createPlayStartHandoff(win, {
       const receipt = {startedAt:now(), legacyAttempted:false};
       createdHere.add(id);
       memory.set(id,receipt);
-      if(!persist(id,receipt))retainInBackup(id,receipt);
+      if (!persist(id,receipt)) {
+        volatileReceipts.add(id);
+        retainInBackup(id,receipt);
+        armStorageRecovery();
+      }
     }
     void flush();
   }
@@ -465,6 +529,8 @@ function createPlayStartHandoff(win, {
       timer = win.setTimeout(flush, Math.max(1000, retryAt-now()));
   }
   function flush() {
+    if (task) return flushRecovered();
+    restoreVolatileReceipts();
     // Delay transfer until a potentially competing copy has been checked.
     if (backup&&!task) return recoverBackup().then(ready=>ready ? flushRecovered() : undefined);
     return flushRecovered();
@@ -562,6 +628,8 @@ function createPlayStartHandoff(win, {
           }
           memory.delete(id);
           createdHere.delete(id);
+          volatileReceipts.delete(id);
+          armStorageRecovery();
         };
         try {
           if (win.navigator.locks?.request)

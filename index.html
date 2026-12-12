@@ -288,13 +288,13 @@ async function hasPendingPlayStartJournal(host=globalThis) {
 
 const slug = "kanijan";
 const keyPrefix = "kanijan:play-start-handoff:v1:";
-const sharedURL = "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js";
-const official = "https://chameleonjp-lab.github.io/kanijan/";
+const sharedURL = (globalThis.location?.origin === "https://chameleonjp.com" ? "https://chameleonjp.com/chameleonjp_lab/play-start.js" : "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js");
+const officialPath = "/kanijan/";
 const pattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function createPlayStartHandoff(win, {
   enabled = typeof win?.location?.pathname === "string" &&
-    win.location.origin + win.location.pathname.replace(/index\.html$/, "") === official,
+    (win.location.origin === "https://chameleonjp-lab.github.io" || win.location.origin === "https://chameleonjp.com") && win.location.pathname.replace(/index\.html$/, "") === officialPath,
   now = Date.now,
   load = attempt => import(/* @vite-ignore */ sharedURL + "?handoff=kanijan-v1-" + attempt),
 } = {}) {
@@ -819,6 +819,13 @@ function updateFps(now){state.frames++;if(now-state.fpsTime>1000){state.fps=stat
 /* 17. 起動処理 */
 window.addEventListener('game-language-change',()=>{updateHud();if(state.lastDom.status&&typeof state.lastDom.status==='object')setStatus(state.lastDom.status.key,...state.lastDom.status.args);if(state.current===STATES.RESULT)renderResult();if(lastRankingRows)renderRanking(lastRankingRows);});
 function init(){let saved;try{saved=localStorage.getItem('kanijan_display_name')}catch(_){}if(saved)$('nameInput').value=saved;resizeCanvas();restoreReceipt();refreshPendingButton();state.raf=requestAnimationFrame(gameLoop);}init();
+</script>
+<script>
+if (globalThis.location?.origin === "https://chameleonjp.com") {
+  for (const link of document.querySelectorAll('a[href^="https://chameleonjp-lab.github.io/chameleonjp_lab/ranking.html"]')) {
+    link.href = location.origin + link.pathname + link.search + link.hash;
+  }
+}
 </script>
 </body>
 </html>
